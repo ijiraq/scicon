@@ -89,9 +89,10 @@ if is_jupyter_launch "$@"; then
   [ -f ~/.ssl/cadcproxy.pem ] || canfar auth login || \
     echo "WARNING: canfar auth login failed" >&2
   if [ -f ~/.ssl/cadcproxy.pem ]; then
-    TOKEN=$(curl -fsS --max-time 30 -E ~/.ssl/cadcproxy.pem \
-      "https://ws-cadc.canfar.net/ac/authorize?response_type=token") || true
-    if [ -n "${TOKEN:-}" ]; then
+    if CADC_AUTHORIZE_URL=$(python /skaha/populate_discovery.py --cadc-authorize-url) &&
+       TOKEN=$(curl -q -fsS --max-time 30 --proto '=https' --cert ~/.ssl/cadcproxy.pem \
+         --get --data-urlencode 'response_type=token' -- "$CADC_AUTHORIZE_URL") &&
+       [[ -n "$TOKEN" && "$TOKEN" != *[[:space:]]* ]]; then
       (umask 077; printf '%s\n' "$TOKEN" > /etc/nublado/secrets/token) || \
         echo "WARNING: failed to write /etc/nublado/secrets/token" >&2
       export NUBLADO_TOKEN="$TOKEN"

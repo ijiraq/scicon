@@ -38,6 +38,10 @@ except ImportError:  # pragma: no cover - sciplat images include PyYAML
 DEFAULT_MAP = (
     "https://www.canfar.net/storage/arc/file/projects/LSST/cadc_dataset_map.yaml"
 )
+CADC_RESOURCE_CAPS = "https://ws.cadc-ccda.hia-iha.nrc-cnrc.gc.ca/reg/resource-caps"
+CADC_ACCESS_CONTROL = "ivo://cadc.nrc.ca/gms"
+OAUTH_STANDARD = "ivo://ivoa.net/sso#OAuth"
+CERTIFICATE_SECURITY = "ivo://ivoa.net/sso#tls-with-certificate"
 USER_AGENT = "canfar-populate-discovery/1.0"
 
 # Extra version keys to attach when the matching VOSI capability exists.
@@ -135,7 +139,9 @@ def _local(tag: str) -> str:
     return tag
 
 
-def _find_access_url(capability: ET.Element) -> str | None:
+def _find_access_url(
+    capability: ET.Element, security_method: str | None = None
+) -> str | None:
     """Return the preferred accessURL for a VOSI capability."""
     interfaces = [c for c in capability if _local(c.tag) == "interface"]
     ordered = sorted(
@@ -143,6 +149,12 @@ def _find_access_url(capability: ET.Element) -> str | None:
         key=lambda el: 0 if el.attrib.get("role") == "std" else 1,
     )
     for interface in ordered:
+        if security_method is not None and not any(
+            _local(child.tag) == "securityMethod"
+            and child.get("standardID") == security_method
+            for child in interface
+        ):
+            continue
         for child in interface:
             if _local(child.tag) != "accessURL":
                 continue
@@ -152,7 +164,9 @@ def _find_access_url(capability: ET.Element) -> str | None:
     return None
 
 
-def parse_capabilities(xml_bytes: bytes) -> dict[str, dict[str, str]]:
+def parse_capabilities(
+    xml_bytes: bytes, *, security_method: str | None = None
+) -> dict[str, dict[str, str]]:
     """Map capability standardID → {url}."""
     root = ET.fromstring(xml_bytes)
     by_standard: dict[str, dict[str, str]] = {}
@@ -162,10 +176,26 @@ def parse_capabilities(xml_bytes: bytes) -> dict[str, dict[str, str]]:
         standard_id = capability.attrib.get("standardID")
         if not standard_id:
             continue
-        access_url = _find_access_url(capability)
+        access_url = _find_access_url(capability, security_method)
         if access_url:
             by_standard[standard_id] = {"url": access_url}
     return by_standard
+
+
+def discover_cadc_authorize_url() -> str:
+    """Find the CADC OAuth endpoint that accepts an X.509 certificate."""
+    resources = parse_resource_caps(_http_get(CADC_RESOURCE_CAPS).decode("utf-8"))
+    caps_url = resources.get(CADC_ACCESS_CONTROL, "")
+    if not caps_url.startswith("https://"):
+        raise ValueError(f"No HTTPS capabilities URL advertised for {CADC_ACCESS_CONTROL}")
+
+    capabilities = parse_capabilities(
+        _http_get(caps_url), security_method=CERTIFICATE_SECURITY
+    )
+    authorize_url = capabilities.get(OAUTH_STANDARD, {}).get("url", "")
+    if not authorize_url.startswith("https://"):
+        raise ValueError("CADC capabilities advertise no HTTPS OAuth URL for X.509")
+    return authorize_url
 
 
 def _match_standard(
@@ -334,7 +364,20 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="print discovery JSON to stdout instead of writing a file",
     )
+    parser.add_argument(
+        "--cadc-authorize-url",
+        action="store_true",
+        help="print the CADC OAuth endpoint for X.509 certificate authentication",
+    )
     args = parser.parse_args(argv)
+
+    if args.cadc_authorize_url:
+        try:
+            print(discover_cadc_authorize_url())
+        except (OSError, ValueError, ET.ParseError) as exc:
+            print(f"CADC authorization discovery: {exc}", file=sys.stderr)
+            return 1
+        return 0
 
     try:
         raw = _read_map_bytes(args.map)
