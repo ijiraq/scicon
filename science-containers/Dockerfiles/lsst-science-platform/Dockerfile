@@ -91,6 +91,29 @@ RUN /skaha/startup.sh pip install --no-cache-dir cadctap cadcdata vos \
     safir lsdb \
     "https://github.com/ijiraq/canfar_lab_extensions/releases/download/v${CANFAR_LAB_EXT_VERSION}/canfar_lab_extensions-${CANFAR_LAB_EXT_VERSION}-py3-none-any.whl"
 
+# Limit the Terminado 0.18.1 disconnect workaround to terminal stdout.
+RUN /skaha/startup.sh python - <<'PY'
+from importlib.metadata import version
+from pathlib import Path
+from terminado import websocket
+
+path = Path(websocket.__file__)
+source = path.read_text()
+old = '        self.send_json_message(["stdout", text])'
+new = '''        try:
+            self.send_json_message(["stdout", text])
+        except tornado.websocket.WebSocketClosedError:
+            # A terminal can produce output between WebSocket close and on_close.
+            # Leave client removal to on_close and continue serving other clients.
+            return'''
+if version("terminado") == "0.18.1" and source.count(old) == 1:
+    updated = source.replace(old, new)
+    compile(updated, str(path), "exec")
+    path.write_text(updated)
+else:
+    print("WARNING: Review terminal close handling for this Terminado build. No patch applied.")
+PY
+
 # Verify the extension is visible to the jupyter that startup.sh will exec.
 RUN /skaha/startup.sh jupyter server extension list 2>&1 | grep -q "canfar_lab_extensions.*enabled" \
  && /skaha/startup.sh jupyter labextension list 2>&1 | grep -q "canfar_lab_extensions.*enabled.*OK"
@@ -162,9 +185,23 @@ RUN echo "obs_subaru cache key=${OBS_SUBARU_VER}" && \
     FORK_REPO=obs_subaru \
     /tmp/install_cadc_lsst_package.sh obs_subaru Required
 
-# This is just for when using this as standalong container
+# The same image serves notebooks, headless commands and contributed WebTerm.
+# The Makefile targets linux/amd64. Verify the same ttyd release used by WebTerm.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends tmux \
+ && rm -rf /var/lib/apt/lists/* \
+ && curl -fsSL --retry 3 https://github.com/tsl0922/ttyd/releases/download/1.7.7/ttyd.x86_64 -o /usr/local/bin/ttyd \
+ && echo "8a217c968aba172e0dbf3f34447218dc015bc4d5e59bf51db2f2cd12b7be4f55  /usr/local/bin/ttyd" | sha256sum -c - \
+ && chmod 755 /usr/local/bin/ttyd \
+ && ttyd --version && tmux -V
+COPY --chmod=755 src/webterm.sh /skaha/webterm.sh
+RUN bash -n /skaha/webterm.sh && bash -n /skaha/startup.sh && test -x /usr/bin/jupyter
+# Skaha overrides the entrypoint for notebooks and explicit headless commands.
+# Contributed sessions use both defaults. The headless template sets cwd to HOME.
 WORKDIR /
+EXPOSE 5000
 ENTRYPOINT ["/skaha/startup.sh"]
+CMD ["/skaha/webterm.sh"]
 
 FROM deploy AS dev
 RUN echo "Adding a user to run local developement"
@@ -173,4 +210,5 @@ RUN groupadd -g 1001 testuser
 RUN useradd -u 1001 -g 1001 -s /bin/bash -d /arc/home/testuser -m testuser
 WORKDIR /arc/home/testuser
 USER testuser
+CMD ["/bin/bash"]
 # Add test stuff here if needed.
