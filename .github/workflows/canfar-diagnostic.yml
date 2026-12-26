@@ -1,0 +1,93 @@
+name: Publish CANFAR session diagnostic
+on:
+  push:
+    branches: [pilot/lsst-auth-gateway]
+    paths: [.github/workflows/canfar-diagnostic.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  diagnostic:
+    if: github.repository == 'ijiraq/scicon'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SOURCE: 66a1d3ff357b4243b2fcce0a4beded097895380c
+      IMAGE: images.canfar.net/lsst/auth-diagnostic:check-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Check out the reviewed diagnostic
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ijiraq/canfar_auth_gateway
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - name: Build and test offline
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          node --check diagnostic/diagnostic.js
+          docker build --platform linux/amd64 --provenance=false \
+            --label "org.opencontainers.image.revision=$SOURCE" \
+            -f diagnostic/Dockerfile -t "$IMAGE" .
+          bash diagnostic/check-image.sh "$IMAGE"
+      - name: Log in after tests pass
+        uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3.4.0
+        with:
+          registry: images.canfar.net
+          username: ${{ secrets.CANFAR_HARBOR_ROBOT_PUBLISHER_USERNAME }}
+          password: ${{ secrets.CANFAR_HARBOR_ROBOT_PUBLISHER_SECRET }}
+      - name: Push tested image and record digest
+        shell: bash
+        run: |
+          docker push "$IMAGE" | tee "$RUNNER_TEMP/diagnostic-push.txt"
+          digest=$(awk '/: digest: sha256:/ {print $3}' "$RUNNER_TEMP/diagnostic-push.txt")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "DIGEST=$digest" >> "$GITHUB_ENV"
+      - name: Apply the contributed label to this digest and verify
+        env:
+          ROBOT: ${{ secrets.CANFAR_HARBOR_ROBOT_PUBLISHER_USERNAME }}
+          PASSWORD: ${{ secrets.CANFAR_HARBOR_ROBOT_PUBLISHER_SECRET }}
+        run: |
+          python3 -I - <<'PY'
+          import base64, http.client, json, os, re
+          from urllib.parse import quote
+
+          def harbor(path, payload=None):
+              conn = http.client.HTTPSConnection("images.canfar.net", timeout=30)
+              headers = {"Accept": "application/json"}
+              body = None
+              if payload is not None:
+                  basic = os.environ["ROBOT"] + ":" + os.environ["PASSWORD"]
+                  headers["Authorization"] = "Basic " + base64.b64encode(basic.encode()).decode()
+                  headers["Content-Type"] = "application/json"
+                  body = json.dumps(payload)
+              try:
+                  conn.request("POST" if body else "GET", "/api/v2.0/" + path, body, headers)
+                  response = conn.getresponse()
+                  raw = response.read()
+                  if response.status not in (200, 201, 204):
+                      raise SystemExit(f"Harbor {path} returned HTTP {response.status}")
+                  return json.loads(raw) if raw and not body else None
+              finally:
+                  conn.close()
+
+          digest = os.environ["DIGEST"]
+          if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+              raise SystemExit("Invalid digest")
+          artifact = "projects/lsst/repositories/auth-diagnostic/artifacts/"
+          tag = os.environ["IMAGE"].rsplit(":", 1)[1]
+          labels = harbor("labels?scope=g&name=contributed")
+          [label] = [item for item in labels if item["name"] == "contributed" and item["scope"] == "g"]
+          ref = artifact + quote(digest, safe="")
+          def verified():
+              item = harbor(artifact + tag + "?with_label=true")
+              if item["digest"] != digest:
+                  raise SystemExit("Tag digest differs from tested image")
+              return label["id"] in [entry["id"] for entry in item.get("labels") or []]
+
+          if not verified():
+              harbor(ref + "/labels", {"id":label["id"]})
+          if not verified():
+              raise SystemExit("Missing contributed label after write")
+          print("Verified contributed label on", os.environ["IMAGE"], digest)
+          PY
