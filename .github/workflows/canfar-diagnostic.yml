@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      SOURCE: e84a469edc58723259e7fd4ab8ce92f4c98010d4
+      SOURCE: d7d29aa15fc1275a1568820ef000562b031c29c1
       IMAGE: images.canfar.net/lsst/auth-diagnostic:check-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - name: Check out the reviewed diagnostic
