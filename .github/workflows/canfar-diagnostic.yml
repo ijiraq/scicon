@@ -13,11 +13,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      SOURCE: d7d29aa15fc1275a1568820ef000562b031c29c1
+      SOURCE: 0a4b2500dda7897fb4fc804927c5d1f75d929485
       # Recheck the exact image already pushed for this revision. Leave both
       # fields empty for a fresh build when bumping SOURCE.
-      RECHECK_TAG: check-51915358808-1
-      RECHECK_DIGEST: sha256:6f31aebbd250de49ee42e658eac7df3839621b4e55cc2ec8af908f27806da82b
+      RECHECK_TAG: ''
+      RECHECK_DIGEST: ''
     steps:
       - name: Check out the reviewed diagnostic
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -66,10 +66,10 @@ jobs:
           digest=$(awk '/: digest: sha256:/ {print $3}' "$RUNNER_TEMP/diagnostic-push.txt")
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           echo "DIGEST=$digest" >> "$GITHUB_ENV"
-      - name: Apply the contributed label to this digest and verify
+      - name: Verify contributed label and apply it when a labeler is configured
         env:
-          ROBOT: ${{ secrets.CANFAR_HARBOR_ROBOT_LABELER_USERNAME || secrets.CANFAR_HARBOR_ROBOT_PUBLISHER_USERNAME }}
-          PASSWORD: ${{ secrets.CANFAR_HARBOR_ROBOT_LABELER_SECRET || secrets.CANFAR_HARBOR_ROBOT_PUBLISHER_SECRET }}
+          ROBOT: ${{ secrets.CANFAR_HARBOR_ROBOT_LABELER_USERNAME }}
+          PASSWORD: ${{ secrets.CANFAR_HARBOR_ROBOT_LABELER_SECRET }}
         run: |
           python3 -I - <<'PY'
           import base64, http.client, json, os, re
@@ -109,6 +109,12 @@ jobs:
               return label["id"] in [entry["id"] for entry in item.get("labels") or []]
 
           if not verified():
+              if not os.environ["ROBOT"] or not os.environ["PASSWORD"]:
+                  note = f"Manual contributed label required for {os.environ['IMAGE']} at {digest}. The dedicated labeler is not configured."
+                  print("::warning::" + note)
+                  with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+                      print(note, file=summary)
+                  raise SystemExit(0)
               harbor(ref + "/labels", {"id":label["id"]})
           if not verified():
               raise SystemExit("Missing contributed label after write")
