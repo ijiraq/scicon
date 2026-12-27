@@ -48,41 +48,31 @@ ifneq ($(METADATA_FILE),)
 METADATA_FLAGS += --metadata-file=$(METADATA_FILE)
 endif
 
-BUILDX_TAGS = \
-	-t $(NAME):$(DATE) \
-	-t $(NAME):$(VERSION)
+# Resolve the floating base and probe its EUPS pins once for both targets.
+ifneq ($(filter build deploy dev,$(or $(MAKECMDGOALS),build)),)
+BASE_IMAGE := $(BASE_IMAGE)
+BUILD_ARGS := $(BUILD_ARGS)
+endif
 
+image_tags = -t $(NAME):$(DATE)$(1) -t $(NAME):$(VERSION)$(1)
 BUILDX_BASE = docker buildx build \
 	--platform linux/amd64 \
 	--pull \
 	$(BUILD_ARGS) \
 	$(CACHE_FLAGS) \
-	$(BUILDX_TAGS) \
 	-f Dockerfile .
 
-build: dependencies Dockerfile
-	@echo "BASE_IMAGE=$(BASE_IMAGE)"
-	@echo "RESOURCES_VER=$(RESOURCES_VER)"
-	@echo "DAF_BUTLER_VER=$(DAF_BUTLER_VER)"
-	@echo "OBS_SUBARU_VER=$(OBS_SUBARU_VER)"
-	$(BUILDX_BASE) --target deploy --load
-
-# BuildKit cannot attach an SPDX SBOM larger than 40MiB; the LSST stack's
-# inventory exceeds that. Provenance stays here; GitHub attest + cosign
-# still run in the workflow.
-deploy: dependencies Dockerfile
-	@echo "BASE_IMAGE=$(BASE_IMAGE)"
-	@echo "RESOURCES_VER=$(RESOURCES_VER)"
-	@echo "DAF_BUTLER_VER=$(DAF_BUTLER_VER)"
-	@echo "OBS_SUBARU_VER=$(OBS_SUBARU_VER)"
-	$(BUILDX_BASE) \
-		--target deploy \
-		$(METADATA_FLAGS) \
-		--push
+build: OUTPUT = --load
+deploy: OUTPUT = --push
+# Keep separate metadata for provenance and signing of each digest.
+build deploy: dependencies Dockerfile
+	$(BUILDX_BASE) --target deploy $(call image_tags) $(call image_tags,-webterm) \
+		$(METADATA_FLAGS) $(OUTPUT)
+	$(BUILDX_BASE) --target t3code $(call image_tags,-t3code) \
+		$(if $(METADATA_FILE),--metadata-file=$(METADATA_FILE).t3code) $(OUTPUT)
 
 dev: dependencies Dockerfile
-	@echo "BASE_IMAGE=$(BASE_IMAGE)"
-	$(BUILDX_BASE) --target dev --load
+	$(BUILDX_BASE) --target dev $(call image_tags) --load
 
 # Manual helpers: make resources-ver VERSION=latest_release
 resources-ver:

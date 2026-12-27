@@ -1,69 +1,103 @@
 # LSST Science Platform on CANFAR
 
-One production target, `deploy`, builds `images.canfar.net/lsst/sciplat-lab`.
-Use the same digest for all three session kinds.
+## Choose a session
 
-| Session | What starts |
-| --- | --- |
-| Notebook | Skaha starts JupyterLab. The image's `/usr/bin/jupyter` wrapper invokes `/skaha/startup.sh jupyter …` for stack setup and discovery. |
-| Headless | An explicit command replaces the entrypoint. The CANFAR pool uses `bash`. To request image initialization explicitly, supply `/skaha/startup.sh` as the command with the program and arguments. |
-| Contributed | Skaha uses the image defaults. `/skaha/startup.sh /skaha/webterm.sh` starts ttyd on port 5000 and attaches Bash to tmux. |
+In CANFAR, select **Contributed**, choose the image tag, and leave the command
+and arguments empty. Both services listen on port 5000. No environment
+variable is needed to select the service.
+
+| Session kind | Image under `images.canfar.net/lsst/sciplat-lab` | What starts |
+| --- | --- | --- |
+| Contributed | `latest_daily-webterm` | WebTerm with ttyd and tmux |
+| Contributed | `latest_daily-t3code` | T3 Code behind nginx |
+| Notebook | `latest_daily` | Skaha starts JupyterLab through the image's Jupyter wrapper |
+| Headless | `latest_daily` | Your explicit command, such as `bash` for the CANFAR pool |
+
+For headless jobs, Skaha replaces the entrypoint with your command. For an
+initialized LSST environment, use `/skaha/startup.sh` as the command and
+pass the following three arguments, keeping the last one together.
+
+```text
+bash
+-c
+setup lsst_distrib && python -c "import lsst.daf.butler" && command -v pipetask
+```
 
 Skaha's headless template starts in the user's home. Its contributed
-template keeps the image working directory, `/`. The startup script checks
-this before loading the system profile to reject an empty headless launch.
-WebTerm also refuses root. Recheck this distinction if Skaha changes either
-[launch template](https://github.com/opencadc/science-platform/tree/dae2117df4ea5f9410b991aa53e6483a0899ff83/helm/skaha-config).
+template keeps the image working directory, `/`. Before loading the system
+profile, startup rejects either service as root or outside `/` so an empty
+headless job cannot start a server. Recheck this distinction if Skaha changes
+either [launch template](https://github.com/opencadc/science-platform/tree/dae2117df4ea5f9410b991aa53e6483a0899ff83/helm/skaha-config).
 
 ## Build and release
 
-Run `make build` here to load the amd64 image into Docker. The default is
-`latest_daily`. Use `VERSION=latest_release` for the release stack.
+Run `make build` here to load both amd64 images into Docker. Use
+`VERSION=latest_release` for the release stack. The T3 Code target extends
+the WebTerm image and replaces its default command. The unsuffixed tags
+remain aliases for WebTerm for compatibility.
+
 The [GitHub workflow](../../../.github/workflows/lsst-sciplat-deploy.yml)
-runs `make deploy` on pushes to main, publishing dated and floating tags
-for the same image. Check the new artifact in Harbor and apply all three
+runs `make deploy` on pushes to main. Each image gets floating and dated
+tags (for example, `latest_daily-t3code` and `YYYYMMDD-t3code`). The workflow
+attests and signs both digests. Apply the Harbor
 [session labels](https://www.opencadc.org/canfar/edge/platform/containers/registry/)
-(`notebook`, `headless`, `contributed`). The workflow does not set them.
+manually after publication. Use `notebook`, `headless`, and `contributed`
+on the WebTerm artifact and `contributed` on the T3 Code artifact.
 
 Before enabling contributed access, verify that the deployment restricts
 the HTTP and WebSocket routes to the session owner. WebTerm is a writable
 shell. The ttyd origin check alone does not authenticate users.
 
+## Connect T3 Code
+
+Choose the `-t3code` tag. The launcher loads
+the same stack as the notebook, runs `setup lsst_distrib` if needed, and
+checks Python can import Butler and find `pipetask`. It adds `$HOME/.local/bin`
+to PATH for a user-installed Codex CLI. Keep Codex and its credentials in
+your persistent home. The notebook-specific discovery and token setup still
+runs only for Jupyter.
+
+Read `~/.t3-lsst/t3-pair-url.txt` from your private ARC home and use that
+URL to pair your laptop. Treat it as a secret. The token lasts up to 24 hours.
+T3 state lives in `~/.t3-lsst` to avoid sharing the standalone server's
+database. Set a distinct `T3CODE_HOME` for each concurrent LSST T3 server.
+The pairing file is written inside that directory.
+
+As in [ijiraq/t3code](https://github.com/ijiraq/t3code/tree/8a5745702a0becdf1ab9e2783775a98fd65a6b14),
+CANFAR forwards `/session/contrib/<id>/` to nginx on port 5000. nginx strips
+the prefix and forwards HTTP and WebSocket traffic to T3 on loopback port
+3773. Override the prefix with `SKAHA_SESSION_URL_PATH` and the public
+origin with `CANFAR_WORKLOAD_URL` (default `https://workloads.canfar.net`).
+
 ## Smoke tests
 
-For a local test use a non-root account and bind only to loopback.
+Run as a non-root user, binding only to loopback. Use a temporary home
+so the test does not touch your existing T3 database.
 
 ```bash
-image=images.canfar.net/lsst/sciplat-lab:latest_daily
-docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e USER="$(id -un)" \
+image=images.canfar.net/lsst/sciplat-lab:latest_daily-t3code
+test_home=$(mktemp -d)
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp/home -e USER="$(id -un)" \
+  -v "$test_home:/tmp/home" -e skaha_sessionid=test \
+  -e CANFAR_WORKLOAD_URL=http://127.0.0.1:5000 \
   -p 127.0.0.1:5000:5000 "$image"
 ```
 
-Open http://127.0.0.1:5000 and run `echo $$` and
-`python -c 'import lsst.daf.butler'`. Reopen the tab and compare the PID.
-Then stop the test container. A run with `-w /tmp` and no command should
-exit with the headless diagnostic. An explicit command such as
+From another terminal, check
+`curl -f http://127.0.0.1:5000/session/contrib/test/.well-known/t3/environment`.
+Check that `.t3-lsst/t3-pair-url.txt` in the temporary home has mode 600.
+Stop the container before testing WebTerm with
+`image=images.canfar.net/lsst/sciplat-lab:latest_daily-webterm`. A run with `-w /tmp` and no command
+should exit with the headless diagnostic. An explicit command such as
 `docker run --rm "$image" python --version` should run normally.
 
-On CANFAR, check notebook discovery and terminal startup, run a headless
-command, and reconnect to WebTerm through the contributed session URL.
-
-## Development in WebTerm
-
-Start the contributed session without a command override. Ctrl-b c creates
-a tmux window and Ctrl-b n switches windows. Tabs reattach to the same
-`lsst` session on the `lsst-webterm` socket. Closing a browser tab preserves
-the shell until the container stops. Session expiry ends its processes.
-
-Keep T3 Code and Codex in the persistent user environment. In the project
-directory check `t3 --version` and `codex --version`. To start the T3 server
-in a separate tmux window without opening an in-container browser, run
+On CANFAR, pair the laptop, then run these commands through the agent to
+check the environment inherited by its shell.
 
 ```bash
-t3 --no-browser --host 127.0.0.1 --port 3773
+python -c 'import sys, lsst.daf.butler; print(sys.executable)'
+command -v pipetask butler codex
+echo "$SETUP_LSST_DISTRIB"
 ```
 
-Port 5000 serves WebTerm. The contributed URL does not forward the T3 port.
-Use a separately authorized [T3 client connection](https://github.com/pingdotgg/t3code/blob/main/docs/user/README.md)
-for browser access. The image starts no T3 service and contains no personal
-agent credentials.
+Also verify notebook discovery, a headless command, and a WebTerm reconnect.

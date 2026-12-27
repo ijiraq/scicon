@@ -68,7 +68,6 @@ jobs:
         run: |
           DATE="$(date '+%Y%m%d')"
           META="$(mktemp)"
-          echo "Building/pushing ${REGISTRY}/${IMAGE}:{${VERSION},${DATE}}"
           make deploy \
             VERSION="${VERSION}" \
             DATE="${DATE}" \
@@ -79,13 +78,23 @@ jobs:
           test -n "${DIGEST}" && test "${DIGEST}" != "null"
           echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
           echo "Pushed ${REGISTRY}/${IMAGE}@${DIGEST}"
+          T3_DIGEST="$(jq -er '."containerimage.digest" // empty' "${META}.t3code")"
+          test -n "${T3_DIGEST}"
+          echo "t3_digest=${T3_DIGEST}" >> "$GITHUB_OUTPUT"
 
-      - name: Attest Image
+      - name: Attest WebTerm image
         id: attest
         uses: actions/attest-build-provenance@v2.3.0
         with:
           subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE }}
           subject-digest: ${{ steps.deploy.outputs.digest }}
+          show-summary: true
+
+      - name: Attest T3 Code image
+        uses: actions/attest-build-provenance@v2.3.0
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE }}
+          subject-digest: ${{ steps.deploy.outputs.t3_digest }}
           show-summary: true
 
       - name: Install Cosign
@@ -99,3 +108,4 @@ jobs:
         run: |
           cosign version
           cosign sign --yes ${{ env.REGISTRY }}/${{ env.IMAGE }}@${{ steps.deploy.outputs.digest }} --upload
+          cosign sign --yes ${{ env.REGISTRY }}/${{ env.IMAGE }}@${{ steps.deploy.outputs.t3_digest }} --upload

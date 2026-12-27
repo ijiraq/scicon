@@ -1,9 +1,11 @@
 #!/bin/bash
 # Check before /etc/profile changes directory. Skaha launches contributed
 # sessions in the image WORKDIR and headless jobs in the user's home.
-if [[ ${1:-} == /skaha/webterm.sh && ( $EUID == 0 || $(pwd -P) != / ) ]]; then
-    echo "WebTerm requires a non-root contributed session. Supply a command for headless use." >&2
-    exit 1
+if [[ ${1:-} == /skaha/serve-t3.sh || ${1:-} == /skaha/webterm.sh ]]; then
+    if [[ $EUID == 0 || $(pwd -P) != / ]]; then
+        echo "Contributed services require a non-root contributed session. Supply a command for headless use." >&2
+        exit 1
+    fi
 fi
 
 set -a

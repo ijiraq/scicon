@@ -185,7 +185,7 @@ RUN echo "obs_subaru cache key=${OBS_SUBARU_VER}" && \
     FORK_REPO=obs_subaru \
     /tmp/install_cadc_lsst_package.sh obs_subaru Required
 
-# The same image serves notebooks, headless commands and contributed WebTerm.
+# The same image serves notebooks, headless commands and contributed sessions.
 # The Makefile targets linux/amd64. Verify the same ttyd release used by WebTerm.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends tmux \
@@ -195,13 +195,34 @@ RUN apt-get update \
  && chmod 755 /usr/local/bin/ttyd \
  && ttyd --version && tmux -V
 COPY --chmod=755 src/webterm.sh /skaha/webterm.sh
+
 RUN bash -n /skaha/webterm.sh && bash -n /skaha/startup.sh && test -x /usr/bin/jupyter
+# Exercise a headless command from outside the contributed working directory.
+RUN cd /tmp && /skaha/startup.sh bash -c 'setup lsst_distrib && command -v pipetask && python -c "import lsst.daf.butler"'
 # Skaha overrides the entrypoint for notebooks and explicit headless commands.
 # Contributed sessions use both defaults. The headless template sets cwd to HOME.
 WORKDIR /
 EXPOSE 5000
 ENTRYPOINT ["/skaha/startup.sh"]
 CMD ["/skaha/webterm.sh"]
+
+FROM deploy AS t3code
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends nginx nodejs \
+ && rm -rf /var/lib/apt/lists/*
+# Match ijiraq/t3code's self-contained runtime, available to arbitrary UIDs.
+RUN mkdir -p /opt/t3 \
+ && curl -fsSL --retry 3 https://github.com/pingdotgg/t3code/releases/download/v0.1.18/t3-0.1.18-linux-x64.tar.gz -o /tmp/t3.tar.gz \
+ && echo "f0e117ca1fd9319a6161db432f99db7f51ef26d59e1efdb5dd3001eab97f75b2  /tmp/t3.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/t3.tar.gz -C /opt/t3 --strip-components=1 \
+ && rm /tmp/t3.tar.gz \
+ && chmod -R a+rX /opt/t3 \
+ && printf '#!/bin/sh\nexec /opt/t3/t3 "$@"\n' > /usr/local/bin/t3 \
+ && chmod 755 /usr/local/bin/t3 \
+ && /usr/local/bin/t3 --version && node --version && /usr/sbin/nginx -v
+COPY --chmod=755 src/serve-t3.sh /skaha/serve-t3.sh
+RUN bash -n /skaha/serve-t3.sh
+CMD ["/skaha/serve-t3.sh"]
 
 FROM deploy AS dev
 RUN echo "Adding a user to run local developement"
