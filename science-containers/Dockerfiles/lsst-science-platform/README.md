@@ -39,10 +39,11 @@ remain aliases for WebTerm for compatibility.
 The [GitHub workflow](../../../.github/workflows/lsst-sciplat-deploy.yml)
 runs `make deploy` on pushes to main. Each image gets floating and dated
 tags (for example, `latest_daily-t3code` and `YYYYMMDD-t3code`). The workflow
-attests and signs both digests. Apply the Harbor
-[session labels](https://www.opencadc.org/canfar/edge/platform/containers/registry/)
-manually after publication. Use `notebook`, `headless`, and `contributed`
-on the WebTerm artifact and `contributed` on the T3 Code artifact.
+attests and signs both digests, then uses the publisher robot to apply and
+verify existing global [session labels](https://www.opencadc.org/canfar/edge/platform/containers/registry/)
+by digest. If verification fails, the workflow warns and lists the digests
+in its summary. Apply any missing labels manually in Harbor. WebTerm needs
+`notebook`, `headless`, and `contributed`. T3 Code needs `contributed`.
 
 Before enabling contributed access, verify that the deployment restricts
 the HTTP and WebSocket routes to the session owner. WebTerm is a writable

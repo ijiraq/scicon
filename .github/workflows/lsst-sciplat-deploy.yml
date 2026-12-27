@@ -109,3 +109,24 @@ jobs:
           cosign version
           cosign sign --yes ${{ env.REGISTRY }}/${{ env.IMAGE }}@${{ steps.deploy.outputs.digest }} --upload
           cosign sign --yes ${{ env.REGISTRY }}/${{ env.IMAGE }}@${{ steps.deploy.outputs.t3_digest }} --upload
+
+      - name: Apply and verify CANFAR session labels
+        id: labels
+        continue-on-error: true
+        working-directory: ${{ env.MAKEFILE_DIR }}
+        env:
+          ROBOT: ${{ secrets.CANFAR_HARBOR_ROBOT_PUBLISHER_USERNAME }}
+          PASSWORD: ${{ secrets.CANFAR_HARBOR_ROBOT_PUBLISHER_SECRET }}
+          WEBTERM_DIGEST: ${{ steps.deploy.outputs.digest }}
+          T3_DIGEST: ${{ steps.deploy.outputs.t3_digest }}
+        run: python3 -I -u label_artifacts.py
+
+      - name: Report manual labelling fallback
+        if: steps.labels.outcome == 'failure'
+        run: |
+          echo "::warning::Harbor labels could not be verified. Check the label step and apply missing labels manually."
+          {
+            echo "### Check Harbor labels manually"
+            echo "- WebTerm (${{ steps.deploy.outputs.digest }}) — notebook, headless, contributed"
+            echo "- T3 Code (${{ steps.deploy.outputs.t3_digest }}) — contributed"
+          } >> "$GITHUB_STEP_SUMMARY"
