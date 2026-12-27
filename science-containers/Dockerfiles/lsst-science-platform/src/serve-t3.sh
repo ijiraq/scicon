@@ -47,8 +47,12 @@ if ! kill -0 "$server" 2>/dev/null || ! ready; then
     exit 1
 fi
 
-# Adapted from ijiraq/t3code startup.sh. Strip the prefix once, preserving
-# HTTP and WebSocket requests from the outer CANFAR proxy.
+# Adapted from ijiraq/t3code startup.sh. CANFAR sends paths relative
+# to the session root. Also accept direct requests with the public prefix.
+strip_prefix=
+if [[ -n $prefix ]]; then
+    strip_prefix="rewrite ^$prefix/(.*)$ /\$1 break;"
+fi
 cat >"$run/nginx.conf" <<EOF
 worker_processes 1;
 pid $run/nginx.pid;
@@ -67,8 +71,9 @@ http {
     }
     server {
         listen 5000;
-        location ${prefix}/ {
-            proxy_pass http://127.0.0.1:3773/;
+        location / {
+            $strip_prefix
+            proxy_pass http://127.0.0.1:3773;
             proxy_http_version 1.1;
             proxy_set_header Host \$host;
             proxy_set_header X-Forwarded-Proto https;

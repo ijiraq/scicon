@@ -64,10 +64,11 @@ T3 state lives in `~/.t3-lsst` to avoid sharing the standalone server's
 database. Set a distinct `T3CODE_HOME` for each concurrent LSST T3 server.
 The pairing file is written inside that directory.
 
-As in [ijiraq/t3code](https://github.com/ijiraq/t3code/tree/8a5745702a0becdf1ab9e2783775a98fd65a6b14),
-CANFAR forwards `/session/contrib/<id>/` to nginx on port 5000. nginx strips
-the prefix and forwards HTTP and WebSocket traffic to T3 on loopback port
-3773. Override the prefix with `SKAHA_SESSION_URL_PATH` and the public
+CANFAR strips the public `/session/contrib/<id>/` prefix before forwarding
+requests to nginx on port 5000. nginx accepts both these session-relative
+paths and direct requests with the prefix. It proxies HTTP and WebSocket
+traffic to T3 on loopback port 3773 and includes the public prefix in
+asset links and the pairing URL. Override the prefix with `SKAHA_SESSION_URL_PATH` and the public
 origin with `CANFAR_WORKLOAD_URL` (default `https://workloads.canfar.net`).
 
 ## Smoke tests
@@ -84,8 +85,17 @@ docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp/home -e USER="$(id -un)"
   -p 127.0.0.1:5000:5000 "$image"
 ```
 
-From another terminal, check
-`curl -f http://127.0.0.1:5000/session/contrib/test/.well-known/t3/environment`.
+From another terminal, test the paths CANFAR sends and the direct URL.
+The page should reference the public session path, and both environment
+requests should return JSON.
+
+```bash
+base=http://127.0.0.1:5000
+curl -fsS "$base/" | grep -F 'src="/session/contrib/test/assets/'
+curl -fsS "$base/.well-known/t3/environment"
+curl -fsS "$base/session/contrib/test/.well-known/t3/environment"
+```
+
 Check that `.t3-lsst/t3-pair-url.txt` in the temporary home has mode 600.
 Stop the container before testing WebTerm with
 `image=images.canfar.net/lsst/sciplat-lab:latest_daily-webterm`. A run with `-w /tmp` and no command
