@@ -208,7 +208,7 @@ CMD ["/skaha/webterm.sh"]
 
 FROM deploy AS t3code
 RUN apt-get update \
- && apt-get install -y --no-install-recommends nginx nodejs \
+ && apt-get install -y --no-install-recommends nginx nodejs util-linux \
  && rm -rf /var/lib/apt/lists/*
 # Match ijiraq/t3code's self-contained runtime, available to arbitrary UIDs.
 RUN mkdir -p /opt/t3 \

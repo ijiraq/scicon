@@ -58,11 +58,14 @@ to PATH for a user-installed Codex CLI. Keep Codex and its credentials in
 your persistent home. The notebook-specific discovery and token setup still
 runs only for Jupyter.
 
-Read `~/.t3-lsst/t3-pair-url.txt` from your private ARC home and use that
-URL to pair your laptop. Treat it as a secret. The token lasts up to 24 hours.
-T3 state lives in `~/.t3-lsst` to avoid sharing the standalone server's
-database. Set a distinct `T3CODE_HOME` for each concurrent LSST T3 server.
-The pairing file is written inside that directory.
+The default `T3CODE_HOME` is `~/.t3`. This reuses the standalone T3 Connect
+host identity, sessions and database. Stop the standalone server first.
+Only the new LSST launcher takes the advisory lock. Never run two servers
+against the same home. Existing `~/.t3-lsst` data stays separate.
+
+Use the T3 app or app.t3.codes through T3 Connect. Direct browser access
+under the CANFAR path still has routing limitations. The private pairing
+link in `$T3CODE_HOME/t3-pair-url.txt` expires after 24 hours.
 
 CANFAR strips the public `/session/contrib/<id>/` prefix before forwarding
 requests to nginx on port 5000. nginx accepts both these session-relative
@@ -70,6 +73,27 @@ paths and direct requests with the prefix. It proxies HTTP and WebSocket
 traffic to T3 on loopback port 3773 and includes the public prefix in
 asset links and the pairing URL. Override the prefix with `SKAHA_SESSION_URL_PATH` and the public
 origin with `CANFAR_WORKLOAD_URL` (default `https://workloads.canfar.net`).
+
+### Test nginx changes from another session
+
+Use your shared ARC home. Replace SESSION_ID with the contributed session ID.
+The launcher writes a fresh server-level snippet on startup. Keep private
+copies of changes you want to reuse and update any embedded session paths.
+
+```bash
+cd ~/.t3/nginx-dev/SESSION_ID
+cp proxy.conf original.conf
+# Edit proxy.conf, then request a reload.
+touch reload
+sleep 6
+cat status
+```
+
+The watcher checks every five seconds. It tests a local snapshot with
+`nginx -t` before asking nginx to reload. A failed test keeps the previous
+configuration. Verify successful reloads with a browser request. To revert,
+copy original.conf over proxy.conf and touch reload again. Only use trusted
+configuration. The nginx process runs as your account.
 
 ## Smoke tests
 

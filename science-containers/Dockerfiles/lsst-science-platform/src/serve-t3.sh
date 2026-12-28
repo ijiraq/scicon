@@ -12,9 +12,12 @@ python -c 'import sys, lsst.daf.butler; print("LSST Python", sys.executable)'
 command -v pipetask >/dev/null
 command -v codex >/dev/null || echo "Warning: Codex is missing from PATH" >&2
 
-# Keep the standalone T3 server's database and pairing URL separate.
-export T3CODE_HOME="${T3CODE_HOME:-$HOME/.t3-lsst}"
+# Reuse the standalone host identity and T3 Connect enrollment.
+export T3CODE_HOME="${T3CODE_HOME:-$HOME/.t3}"
 mkdir -p -m 700 "$T3CODE_HOME"
+# Only launchers that take this lock coordinate with each other.
+exec 9>"$T3CODE_HOME/lsst-server.lock"
+flock -n 9 || { echo "Cannot lock T3 home. Check for another LSST server." >&2; exit 1; }
 prefix=${SKAHA_SESSION_URL_PATH:-}
 if [[ -z $prefix && -n ${skaha_sessionid:-} ]]; then
     prefix="/session/contrib/$skaha_sessionid"
@@ -24,10 +27,10 @@ prefix=${prefix%/}
 
 run=$(mktemp -d /tmp/t3-nginx.XXXXXXXX)
 t3=/usr/local/bin/t3
-"$t3" serve --host 127.0.0.1 --port 3773 --no-browser >"$run/server.log" 2>&1 &
+"$t3" serve --host 127.0.0.1 --port 3773 --no-browser 9>&- >"$run/server.log" 2>&1 &
 server=$!
 cleanup() {
-    kill "$server" ${proxy:-} 2>/dev/null || true
+    kill ${watcher:-} "$server" ${proxy:-} 2>/dev/null || true
     wait || true
     rm -rf "$run"
 }
@@ -53,6 +56,10 @@ strip_prefix=
 if [[ -n $prefix ]]; then
     strip_prefix="rewrite ^$prefix/(.*)$ /\$1 break;"
 fi
+# The shared copy is inert until an explicit reload. Never source it as shell.
+dev="$T3CODE_HOME/nginx-dev/${prefix##*/}"
+if [[ -z $prefix ]]; then dev="$T3CODE_HOME/nginx-dev/local"; fi
+mkdir -p -m 700 "$T3CODE_HOME/nginx-dev" "$dev"
 cat >"$run/nginx.conf" <<EOF
 worker_processes 1;
 pid $run/nginx.pid;
@@ -71,6 +78,11 @@ http {
     }
     server {
         listen 5000;
+        include $run/proxy.conf;
+    }
+}
+EOF
+cat >"$run/proxy.conf" <<EOF
         location / {
             $strip_prefix
             proxy_pass http://127.0.0.1:3773;
@@ -91,11 +103,36 @@ http {
             sub_filter 'src="/' 'src="${prefix}/';
             sub_filter '"/assets/' '"${prefix}/assets/';
         }
-    }
-}
 EOF
-/usr/sbin/nginx -p "$run/" -c "$run/nginx.conf" -g 'daemon off;' &
+install -m 600 "$run/proxy.conf" "$dev/proxy.conf"
+rm -f "$dev/reload"
+echo "Ready. Edit proxy.conf and touch reload." >"$dev/status"
+nginx=(/usr/sbin/nginx -p "$run/" -c "$run/nginx.conf")
+watch_proxy() {
+    while sleep 5; do
+        [[ -f $dev/reload ]] || continue
+        rm "$dev/reload" || continue
+        # Snapshot the candidate locally so edits during validation cannot race HUP.
+        if ! cp "$dev/proxy.conf" "$run/candidate"; then
+            echo "Cannot read proxy.conf" >"$dev/status"
+            continue
+        fi
+        cp "$run/proxy.conf" "$run/previous"
+        mv "$run/candidate" "$run/proxy.conf"
+        if "${nginx[@]}" -t >"$run/check" 2>&1; then
+            kill -HUP "$proxy"
+            date -u "+%FT%TZ validated and requested reload" >"$dev/status"
+        else
+            mv "$run/previous" "$run/proxy.conf"
+            cp "$run/check" "$dev/status"
+        fi
+    done
+}
+"${nginx[@]}" -g 'daemon off;' 9>&- &
 proxy=$!
+watch_proxy 9>&- &
+watcher=$!
+echo "nginx development files in $dev"
 
 # Never log the pairing secret or reuse a file with permissive permissions.
 token=$("$t3" pair --ttl 24h --label "CANFAR ${skaha_sessionid:-session}" | sed -n 's/^Token: //p')
