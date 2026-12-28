@@ -82,8 +82,11 @@ http {
             proxy_set_header Connection \$connection_upgrade;
             proxy_read_timeout 3600s;
             proxy_set_header Accept-Encoding "";
-            sub_filter_types application/javascript text/css;
+            sub_filter_types application/javascript text/javascript text/css;
             sub_filter_once off;
+            # T3 0.1.18 builds preload URLs from a slash and a relative asset name.
+            # Recheck this minified helper when updating the pinned release.
+            sub_filter 'm=function(e){return\`/\`+e}' 'm=function(e){return\`${prefix}/\`+e}';
             sub_filter 'href="/' 'href="${prefix}/';
             sub_filter 'src="/' 'src="${prefix}/';
             sub_filter '"/assets/' '"${prefix}/assets/';
