@@ -109,6 +109,8 @@ if [[ -n $prefix ]]; then
             sub_filter_types application/javascript text/javascript text/css;
             sub_filter_once off;
             proxy_cookie_path / ${prefix}/;
+            # Keep same-origin signed image URLs under the session path.
+            sub_filter 'function hL(e,t){try{return new URL(t,e).toString()}catch{return null}}' 'function hL(e,t){try{let u=new URL(t,e);if(u.origin===location.origin&&u.pathname.startsWith("/api/assets/"))u.pathname="${prefix}"+u.pathname;return u.toString()}catch{return null}}';
             sub_filter "\`/assets/" "\`${prefix}/assets/";
             sub_filter "n.history.replace(\`/\`),n.history.flush(),window.location.reload()" "n.history.replace(\`${prefix}/\`),n.history.flush(),window.location.reload()";
             sub_filter "hi(\`/api/observability/" "hi(\`${prefix}/api/observability/";
