@@ -1,4 +1,4 @@
-"""Apply existing global CANFAR labels to the two published LSST digests."""
+"""Apply existing global CANFAR labels to the three LSST repositories."""
 
 import base64
 import http.client
@@ -6,8 +6,6 @@ import json
 import os
 import re
 from urllib.parse import quote
-
-ARTIFACTS = "projects/lsst/repositories/sciplat-lab/artifacts/"
 
 
 def harbor(path, label_id=None):
@@ -42,8 +40,8 @@ def harbor(path, label_id=None):
         conn.close()
 
 
-def labels_on(digest):
-    artifact = harbor(ARTIFACTS + quote(digest, safe="") + "?with_label=true")
+def labels_on(path, digest):
+    artifact = harbor(path + "?with_label=true")
     if artifact["digest"] != digest:
         raise RuntimeError("Unexpected Harbor artifact digest")
     return {label["id"] for label in artifact.get("labels") or []}
@@ -52,8 +50,9 @@ def labels_on(digest):
 def main():
     all_labels = ("notebook", "headless", "contributed")
     targets = [
-        ("WebTerm", os.environ["WEBTERM_DIGEST"], all_labels),
-        ("T3 Code", os.environ["T3_DIGEST"], ["contributed"]),
+        ("webterm", os.environ["SHARED_DIGEST"], ["contributed"]),
+        ("notebook", os.environ["SHARED_DIGEST"], ["notebook", "headless"]),
+        ("t3code", os.environ["T3_DIGEST"], ["contributed"]),
     ]
     ids = {}
     for name in all_labels:
@@ -67,15 +66,17 @@ def main():
     for service, digest, names in targets:
         if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
             raise RuntimeError(f"Invalid {service} digest")
-        existing = labels_on(digest)
+        path = f"projects/lsst/repositories/{service}/artifacts/" + quote(digest, safe="")
+        existing = labels_on(path, digest)
         for name in names:
             if ids[name] not in existing:
                 print(f"Applying {name} to {service} {digest}")
-                harbor(ARTIFACTS + quote(digest, safe="") + "/labels", ids[name])
-        verified = labels_on(digest)
+                harbor(path + "/labels", ids[name])
+        verified = labels_on(path, digest)
         missing = [name for name in names if ids[name] not in verified]
-        if missing:
-            raise RuntimeError(f"{service} {digest} missing {missing}")
+        unexpected = [name for name in all_labels if name not in names and ids[name] in verified]
+        if missing or unexpected:
+            raise RuntimeError(f"{service} {digest} missing {missing}, unexpected {unexpected}")
         print(f"Verified {service} {digest}: {', '.join(names)}")
 
 

@@ -1,6 +1,7 @@
 DEVNAME = sciplat-lab
 
-NAME = images.canfar.net/lsst/$(DEVNAME)
+PROJECT = images.canfar.net/lsst
+NAME = $(PROJECT)/$(DEVNAME)
 VERSION = latest_daily
 DATE := $(shell date '+%Y%m%d')
 
@@ -54,7 +55,6 @@ BASE_IMAGE := $(BASE_IMAGE)
 BUILD_ARGS := $(BUILD_ARGS)
 endif
 
-image_tags = -t $(NAME):$(DATE)$(1) -t $(NAME):$(VERSION)$(1)
 BUILDX_BASE = docker buildx build \
 	--platform linux/amd64 \
 	--pull \
@@ -64,15 +64,15 @@ BUILDX_BASE = docker buildx build \
 
 build: OUTPUT = --load
 deploy: OUTPUT = --push
-# Keep separate metadata for provenance and signing of each digest.
+# Publish the same digest in two repositories so each has its own session labels.
 build deploy: dependencies Dockerfile
-	$(BUILDX_BASE) --target deploy $(call image_tags) $(call image_tags,-webterm) \
+	$(BUILDX_BASE) --target deploy -t $(PROJECT)/webterm:$(VERSION) -t $(PROJECT)/notebook:$(VERSION) \
 		$(METADATA_FLAGS) $(OUTPUT)
-	$(BUILDX_BASE) --target t3code $(call image_tags,-t3code) \
+	$(BUILDX_BASE) --target t3code -t $(PROJECT)/t3code:$(VERSION) \
 		$(if $(METADATA_FILE),--metadata-file=$(METADATA_FILE).t3code) $(OUTPUT)
 
 dev: dependencies Dockerfile
-	$(BUILDX_BASE) --target dev $(call image_tags) --load
+	$(BUILDX_BASE) --target dev -t $(NAME):$(DATE) -t $(NAME):$(VERSION) --load
 
 # Manual helpers: make resources-ver VERSION=latest_release
 resources-ver:

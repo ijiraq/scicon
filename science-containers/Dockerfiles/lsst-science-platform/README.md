@@ -2,16 +2,16 @@
 
 ## Choose a session
 
-In CANFAR, select **Contributed**, choose the image tag, and leave the command
+In CANFAR, select **Contributed**, choose WebTerm or T3 Code, and leave the command
 and arguments empty. Both services listen on port 5000. No environment
 variable is needed to select the service.
 
-| Session kind | Image under `images.canfar.net/lsst/sciplat-lab` | What starts |
+| Session kind | Image under `images.canfar.net/lsst` | What starts |
 | --- | --- | --- |
-| Contributed | `latest_daily-webterm` | WebTerm with ttyd and tmux |
-| Contributed | `latest_daily-t3code` | T3 Code behind nginx |
-| Notebook | `latest_daily` | Skaha starts JupyterLab through the image's Jupyter wrapper |
-| Headless | `latest_daily` | Your explicit command, such as `bash` for the CANFAR pool |
+| Contributed | `webterm:latest_daily` | WebTerm with ttyd and tmux |
+| Contributed | `t3code:latest_daily` | T3 Code behind nginx |
+| Notebook | `notebook:latest_daily` | Skaha starts JupyterLab through the image's Jupyter wrapper |
+| Headless | `notebook:latest_daily` | Your explicit command, such as `bash` for the CANFAR pool |
 
 For headless jobs, Skaha replaces the entrypoint with your command. For an
 initialized LSST environment, use `/skaha/startup.sh` as the command and
@@ -33,17 +33,24 @@ either [launch template](https://github.com/opencadc/science-platform/tree/dae21
 
 Run `make build` here to load both amd64 images into Docker. Use
 `VERSION=latest_release` for the release stack. The T3 Code target extends
-the WebTerm image and replaces its default command. The unsuffixed tags
-remain aliases for WebTerm for compatibility.
+the WebTerm image and replaces its default command.
+
+WebTerm and Notebook share one build and digest. Separate repositories let
+Harbor assign different session labels to each copy. For BPS and other
+headless jobs use `images.canfar.net/lsst/notebook:latest_daily`.
 
 The [GitHub workflow](../../../.github/workflows/lsst-sciplat-deploy.yml)
-runs `make deploy` on pushes to main. Each image gets floating and dated
-tags (for example, `latest_daily-t3code` and `YYYYMMDD-t3code`). The workflow
-attests and signs both digests, then uses the publisher robot to apply and
-verify existing global [session labels](https://www.opencadc.org/canfar/edge/platform/containers/registry/)
-by digest. If verification fails, the workflow warns and lists the digests
-in its summary. Apply any missing labels manually in Harbor. WebTerm needs
-`notebook`, `headless`, and `contributed`. T3 Code needs `contributed`.
+runs `make deploy` on pushes to main. Each repository gets the floating
+`latest_daily` tag or, for a release build, `latest_release`. We omit dated
+aliases because the [Skaha image cache](https://github.com/opencadc/science-platform/blob/dae2117df4ea5f9410b991aa53e6483a0899ff83/helm/image-cache/cache-images.sh#L44)
+selects the first tag per artifact. Existing `lsst/sciplat-lab` tags are
+no longer updated.
+
+The workflow attests and signs each repository by digest, then uses the
+publisher robot to apply and verify global [session labels](https://www.opencadc.org/canfar/edge/platform/containers/registry/).
+If verification fails, check the workflow summary and apply missing labels
+in Harbor. WebTerm and T3 Code each need `contributed`. Notebook needs
+`notebook` and `headless`.
 
 Before enabling contributed access, verify that the deployment restricts
 the HTTP and WebSocket routes to the session owner. WebTerm is a writable
@@ -51,7 +58,7 @@ shell. The ttyd origin check alone does not authenticate users.
 
 ## Connect T3 Code
 
-Choose the `-t3code` tag. The launcher loads
+Choose the `lsst/t3code` repository. The launcher loads
 the same stack as the notebook, runs `setup lsst_distrib` if needed, and
 checks Python can import Butler and find `pipetask`. It adds `$HOME/.local/bin`
 to PATH for a user-installed Codex CLI. Keep Codex and its credentials in
@@ -112,7 +119,7 @@ Run as a non-root user, binding only to loopback. Use a temporary home
 so the test does not touch your existing T3 database.
 
 ```bash
-image=images.canfar.net/lsst/sciplat-lab:latest_daily-t3code
+image=images.canfar.net/lsst/t3code:latest_daily
 test_home=$(mktemp -d)
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp/home -e USER="$(id -un)" \
   -v "$test_home:/tmp/home" -e skaha_sessionid=test \
@@ -133,7 +140,7 @@ curl -fsS "$base/session/contrib/test/.well-known/t3/environment"
 
 Check that `.t3/t3-pair-url.txt` in the temporary home has mode 600.
 Stop the container before testing WebTerm with
-`image=images.canfar.net/lsst/sciplat-lab:latest_daily-webterm`. A run with `-w /tmp` and no command
+`image=images.canfar.net/lsst/webterm:latest_daily`. A run with `-w /tmp` and no command
 should exit with the headless diagnostic. An explicit command such as
 `docker run --rm "$image" python --version` should run normally.
 
