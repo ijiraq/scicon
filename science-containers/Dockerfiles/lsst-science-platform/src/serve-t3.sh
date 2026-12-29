@@ -76,6 +76,11 @@ http {
         default upgrade;
         '' close;
     }
+    # Rewritten responses can change on reload without a new asset hash.
+    map \$upstream_http_content_type \$t3_cache_control {
+        ~*^(text/(html|css|javascript)|application/javascript) no-store;
+        default \$upstream_http_cache_control;
+    }
     server {
         listen 5000;
         include $run/proxy.conf;
@@ -87,21 +92,37 @@ cat >"$run/proxy.conf" <<EOF
             $strip_prefix
             proxy_pass http://127.0.0.1:3773;
             proxy_http_version 1.1;
-            proxy_set_header Host \$host;
+            proxy_set_header Host \$http_host;
             proxy_set_header X-Forwarded-Proto https;
             proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
             proxy_set_header Upgrade \$http_upgrade;
             proxy_set_header Connection \$connection_upgrade;
             proxy_read_timeout 3600s;
             proxy_set_header Accept-Encoding "";
+            proxy_hide_header Cache-Control;
+            add_header Cache-Control \$t3_cache_control always;
+EOF
+if [[ -n $prefix ]]; then
+    # T3 0.1.18 emits root-relative URLs in the bundled client. Recheck
+    # these matches on upgrades, especially the minified identifiers.
+    cat >>"$run/proxy.conf" <<EOF
             sub_filter_types application/javascript text/javascript text/css;
             sub_filter_once off;
-            # T3 0.1.18 builds preload URLs from a slash and a relative asset name.
-            # Recheck this minified helper when updating the pinned release.
+            proxy_cookie_path / ${prefix}/;
+            sub_filter "\`/assets/" "\`${prefix}/assets/";
+            sub_filter "n.history.replace(\`/\`),n.history.flush(),window.location.reload()" "n.history.replace(\`${prefix}/\`),n.history.flush(),window.location.reload()";
+            sub_filter "hi(\`/api/observability/" "hi(\`${prefix}/api/observability/";
+            sub_filter 'tA=e=>{let t=new URL(e);return t.pathname=\`/\`' 'tA=e=>{let t=new URL(e);return t.pathname=t.origin===location.origin?\`${prefix}/\`:\`/\`';
+            sub_filter '&&(t.pathname=\`/ws\`)' '&&(t.pathname=t.host===location.host?\`${prefix}/ws\`:\`/ws\`)';
+            sub_filter 'routeTree:vSe,history:' 'routeTree:vSe,basepath:"${prefix}",history:';
+            sub_filter 'url(/assets/' 'url(${prefix}/assets/';
             sub_filter 'm=function(e){return\`/\`+e}' 'm=function(e){return\`${prefix}/\`+e}';
             sub_filter 'href="/' 'href="${prefix}/';
             sub_filter 'src="/' 'src="${prefix}/';
             sub_filter '"/assets/' '"${prefix}/assets/';
+EOF
+fi
+cat >>"$run/proxy.conf" <<EOF
         }
 EOF
 install -m 600 "$run/proxy.conf" "$dev/proxy.conf"

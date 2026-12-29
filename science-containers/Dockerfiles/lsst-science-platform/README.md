@@ -63,8 +63,8 @@ host identity, sessions and database. Stop the standalone server first.
 Only the new LSST launcher takes the advisory lock. Never run two servers
 against the same home. Existing `~/.t3-lsst` data stays separate.
 
-Use the T3 app or app.t3.codes through T3 Connect. Direct browser access
-under the CANFAR path still has routing limitations. The private pairing
+Use the T3 app or app.t3.codes through T3 Connect. For direct access, open
+the contributed session URL and pair the browser. The private pairing
 link in `$T3CODE_HOME/t3-pair-url.txt` expires after 24 hours.
 
 CANFAR strips the public `/session/contrib/<id>/` prefix before forwarding
@@ -73,6 +73,17 @@ paths and direct requests with the prefix. It proxies HTTP and WebSocket
 traffic to T3 on loopback port 3773 and includes the public prefix in
 asset links and the pairing URL. Override the prefix with `SKAHA_SESSION_URL_PATH` and the public
 origin with `CANFAR_WORKLOAD_URL` (default `https://workloads.canfar.net`).
+
+The proxy scopes the T3 cookie to this session and rewrites browser routes,
+API requests, WebSockets, pairing redirects and terminal assets. It sends
+`Cache-Control: no-store` for HTML, JavaScript and CSS so a reload picks up
+proxy edits. Other resources keep their upstream cache policy. When upgrading
+T3, check the version-specific JavaScript matches in `src/serve-t3.sh`.
+Test manual pairing, a page reload, a chat turn and opening a terminal.
+
+Codex stores conversation history in `~/.codex/sessions` by default. Keep
+that directory on persistent ARC storage. A symlink to session-local scratch
+can prevent Codex from resuming previous threads.
 
 ### Test nginx changes from another session
 
@@ -120,7 +131,7 @@ curl -fsS "$base/.well-known/t3/environment"
 curl -fsS "$base/session/contrib/test/.well-known/t3/environment"
 ```
 
-Check that `.t3-lsst/t3-pair-url.txt` in the temporary home has mode 600.
+Check that `.t3/t3-pair-url.txt` in the temporary home has mode 600.
 Stop the container before testing WebTerm with
 `image=images.canfar.net/lsst/sciplat-lab:latest_daily-webterm`. A run with `-w /tmp` and no command
 should exit with the headless diagnostic. An explicit command such as
